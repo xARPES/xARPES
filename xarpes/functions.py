@@ -429,6 +429,7 @@ def MEM_core(dvec, model_in, uvec, mu, aval, wvec, V_Sigma, U,
             -aval * uvec - gvec - M @ (Y_inv.T @ Y_inv_du)
         ) / avalmu  # Eq. 20
 
+        uvec_previous = uvec.tobytes()
         uvec += d_uvec
         spectrum_in = model_in * np.exp(U @ uvec)  # Eq. 9
 
@@ -442,6 +443,15 @@ def MEM_core(dvec, model_in, uvec, mu, aval, wvec, V_Sigma, U,
         converged = (tcon < t_criterion)
 
         iter_count += 1
+
+        # The iteration depends on uvec only. If uvec did not change bit for
+        # bit, every further iteration would repeat this one exactly, e.g.
+        # once uvec has become NaN after a divergence. Stop here, with the
+        # state and the iteration count that the full loop would reach.
+        if (not converged and np.isfinite(iter_max)
+                and uvec.tobytes() == uvec_previous):
+            iter_count = max(iter_count, int(np.ceil(iter_max)))
+            break
 
     if not converged:
         with warnings.catch_warnings():
