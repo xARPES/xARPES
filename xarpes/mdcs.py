@@ -472,8 +472,21 @@ class MDCs:
 
 
     def fit_selection(self, distributions, energy_value=None, energy_range=None,
-            matrix_element=None, matrix_args=None, ax=None, **kwargs):
+            matrix_element=None, matrix_args=None, ax=None, bounds=None,
+            constraints=None, **kwargs):
         r"""
+        Fit the selected MDCs one after the other, from the highest kinetic
+        energy downwards; each fit starts from the result of the previous one.
+
+        Parameters
+        ----------
+        bounds : dict, optional
+            Bounds on fit parameters, ``{name: (min, max)}``, applied to every
+            MDC; see :func:`xarpes.functions.apply_parameter_bounds`.
+        constraints : dict, optional
+            Additional parameters and lmfit expressions, applied to every MDC;
+            see :func:`xarpes.functions.apply_parameter_bounds`. The fitted
+            values of the additional parameters start the next MDC.
         """
         import matplotlib.pyplot as plt
         from matplotlib.widgets import Slider
@@ -484,7 +497,7 @@ class MDCs:
         from lmfit import Minimizer
         from scipy.ndimage import gaussian_filter
         from .functions import construct_parameters, build_distributions, \
-            residual, resolve_param_name
+            residual, resolve_param_name, apply_parameter_bounds
 
         # Wrapper kwargs
         title = kwargs.pop("title", None)
@@ -557,6 +570,10 @@ class MDCs:
             'SpectralQuadratic': ('amplitude', 'peak', 'broadening'),
         }
 
+        # Starting values of the parameters added through constraints,
+        # carried from one MDC to the next
+        carried = {}
+
         order = np.argsort(kinergies)[::-1]
         for idx in order:
             kinergy   = kinergies[idx]
@@ -564,6 +581,8 @@ class MDCs:
             if matrix_element is not None:
                 parameters, element_names = construct_parameters(
                     new_distributions, matrix_args)
+                apply_parameter_bounds(parameters, bounds, constraints,
+                                       carried)
                 new_distributions = build_distributions(new_distributions, parameters)
                 mini = Minimizer(
                     residual, parameters,
@@ -573,6 +592,8 @@ class MDCs:
                 )
             else:
                 parameters = construct_parameters(new_distributions)
+                apply_parameter_bounds(parameters, bounds, constraints,
+                                       carried)
                 new_distributions = build_distributions(new_distributions, parameters)
                 mini = Minimizer(
                     residual, parameters,
@@ -581,6 +602,10 @@ class MDCs:
                 )
 
             outcome = mini.minimize('least_squares')
+
+            for name, spec in (constraints or {}).items():
+                if isinstance(spec, dict):
+                    carried[name] = outcome.params[name].value
 
             pcov = outcome.covar
 
@@ -867,13 +892,23 @@ class MDCs:
 
     @add_fig_kwargs
     def fit(self, distributions, energy_value=None, matrix_element=None,
-            matrix_args=None, ax=None):
+            matrix_args=None, ax=None, bounds=None, constraints=None):
         r"""
+        Fit a single MDC.
+
+        Parameters
+        ----------
+        bounds : dict, optional
+            Bounds on fit parameters, ``{name: (min, max)}``; see
+            :func:`xarpes.functions.apply_parameter_bounds`.
+        constraints : dict, optional
+            Additional parameters and lmfit expressions; see
+            :func:`xarpes.functions.apply_parameter_bounds`.
         """
         from copy import deepcopy
         from lmfit import Minimizer
         from .functions import construct_parameters, build_distributions, \
-            residual
+            residual, apply_parameter_bounds
 
         counts, kinergy = self.energy_check(energy_value)
 
@@ -891,6 +926,7 @@ class MDCs:
         if matrix_element is not None:
             parameters, element_names = construct_parameters(distributions,
                                                              matrix_args)
+            apply_parameter_bounds(parameters, bounds, constraints)
             new_distributions = build_distributions(new_distributions,
                                                     parameters)
             mini = Minimizer(
@@ -900,6 +936,7 @@ class MDCs:
                           matrix_element, element_names))
         else:
             parameters = construct_parameters(distributions)
+            apply_parameter_bounds(parameters, bounds, constraints)
             new_distributions = build_distributions(new_distributions,
                                                     parameters)
             mini = Minimizer(residual, parameters,

@@ -98,6 +98,95 @@ def construct_parameters(distribution_list, matrix_args=None):
         return parameters
 
 
+def apply_parameter_bounds(parameters, bounds=None, constraints=None,
+                           carried=None):
+    r"""Add bounds and constraints to the parameters of an MDC fit.
+
+    MDC fits proceed from one energy to the next, each starting from the
+    previous result. When the peaks broaden or merge, a single poor fit can
+    derail all the following ones; bounds and constraints keep the fits in
+    a physically sensible range.
+
+    Parameters
+    ----------
+    parameters : lmfit.Parameters
+        Parameters returned by :func:`construct_parameters`.
+    bounds : dict, optional
+        ``{name: (min, max)}`` for existing parameters, with the names of
+        :func:`construct_parameters`, e.g. ``'peak_inner_1'``,
+        ``'broadening_inner_1'`` or ``'offset_Constant'``. ``None`` keeps the
+        existing bound on that side. The starting value is clipped into the
+        interval.
+    constraints : dict, optional
+        ``{name: spec}``. A string ``spec`` is an lmfit expression that ties
+        an existing parameter to others. A dict ``spec`` adds a new
+        parameter, with the optional keys ``value``, ``min``, ``max`` and
+        ``vary``. New parameters are added before the expressions are set.
+    carried : dict, optional
+        Starting values of the new parameters, replacing ``spec['value']``,
+        for instance their fitted values on the previous MDC.
+
+    Returns
+    -------
+    parameters : lmfit.Parameters
+        The same object, modified in place.
+
+    Examples
+    --------
+    Two peaks whose angular separation must stay between 0.5 and 1.8
+    degrees, a first peak between 1 and 3.2 degrees and a positive
+    background:
+
+    >>> bounds = {'peak_inner_1': (1.0, 3.2), 'offset_Constant': (0, None)}
+    >>> constraints = {'delta': {'value': 1.1, 'min': 0.5, 'max': 1.8},
+    ...                'peak_outer_2': 'peak_inner_1 + delta'}
+    """
+    bounds = bounds or {}
+    constraints = constraints or {}
+    carried = carried or {}
+
+    for name, limits in bounds.items():
+        if name not in parameters:
+            raise ValueError(f"Unknown parameter '{name}' in bounds; "
+                             f"available: {', '.join(parameters)}.")
+        low, high = limits
+        par = parameters[name]
+        low = par.min if low is None else low
+        high = par.max if high is None else high
+        if low > high:
+            raise ValueError(f"Lower bound above upper bound for '{name}'.")
+        par.set(min=low, max=high)
+        par.set(value=float(np.clip(par.value, low, high)))
+
+    for name, spec in constraints.items():
+        if isinstance(spec, dict):
+            if name in parameters:
+                raise ValueError(f"Parameter '{name}' already exists; use "
+                                 "bounds to restrict it.")
+            unknown = set(spec) - {'value', 'min', 'max', 'vary'}
+            if unknown:
+                raise ValueError(f"Unknown keys {sorted(unknown)} for the "
+                                 f"new parameter '{name}'.")
+            low = spec.get('min', -np.inf)
+            high = spec.get('max', np.inf)
+            value = carried.get(name, spec.get('value', 0.0))
+            parameters.add(name, value=float(np.clip(value, low, high)),
+                           min=low, max=high, vary=spec.get('vary', True))
+        elif not isinstance(spec, str):
+            raise TypeError(f"Constraint for '{name}' must be a string "
+                            "(expression) or a dict (new parameter).")
+
+    for name, spec in constraints.items():
+        if isinstance(spec, str):
+            if name not in parameters:
+                raise ValueError(f"Unknown parameter '{name}' in "
+                                 f"constraints; available: "
+                                 f"{', '.join(parameters)}.")
+            parameters[name].set(expr=spec)
+
+    return parameters
+
+
 def residual(parameters, xdata, ydata, angle_resolution, new_distributions,
              kinetic_energy, hnuminPhi, matrix_element=None,
              element_names=None):
